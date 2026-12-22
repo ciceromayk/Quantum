@@ -86,11 +86,12 @@ class ItemQuantitativo:
     codigo: str  # id do item na regra (ex.: ELE-TOMADAS)
     descricao: str
     unidade: str  # un, m, m², m³
-    quantidade: float | None  # None = não calculável sem dado faltante
+    quantidade: float | None  # de UM pavimento; None = não calculável sem dado faltante
     camadas: list[str] = field(default_factory=list)
     detalhe: str | None = None  # ex.: nome do bloco ou do ambiente
     handles: list[str] = field(default_factory=list)  # rastreabilidade até a entidade
     observacao: str | None = None
+    quantidade_total: float | None = None  # × repetições do pavimento (preenchida pelo orquestrador)
 
 
 @dataclass
@@ -119,6 +120,7 @@ class Relatorio:
     bdi: float | None = None
     camadas_nao_classificadas: dict[str, int] = field(default_factory=dict)
     parametros: dict[str, float | str] = field(default_factory=dict)
+    repeticoes: int = 1  # quantas vezes o pavimento se repete no empreendimento
     acabamentos: dict = field(default_factory=dict)  # resumo do agente de acabamentos (ambientes, catálogo)
     paineis: dict = field(default_factory=dict)  # planilha padrão de paredes e painéis (planta falada)
     aviso: str = AVISO_ESTIMATIVA

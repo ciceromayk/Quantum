@@ -93,7 +93,8 @@ class AgenteOrcamentista:
                     codigo_ref=linha["codigo_ref"].strip(),
                     descricao=linha["descricao"].strip(),
                     unidade=linha["unidade"].strip(),
-                    quantidade=sum(i.quantidade for i in candidatos),
+                    # o orçamento é do empreendimento: vale o total com as repetições do pavimento
+                    quantidade=sum(i.quantidade if i.quantidade_total is None else i.quantidade_total for i in candidatos),
                     preco_unitario=preco,
                     fonte=linha["fonte"].strip(),
                     data_base=linha["data_base"].strip(),

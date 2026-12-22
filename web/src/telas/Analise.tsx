@@ -182,7 +182,7 @@ export default function AnaliseTela({ id }: { id: number }) {
           {aba === "pendencias" && <Pendencias lista={r.pendencias} />}
           {aba === "conferencia" && acab && <Conferencia acabamentos={acab} aoVerPlanta={() => setAba("planta")} />}
           {aba === "planta" && <Visualizador analiseId={id} acabamentos={r.acabamentos as Acabamentos | undefined} />}
-          {aba === "quantitativos" && <Quantitativos itens={r.itens} />}
+          {aba === "quantitativos" && <Quantitativos itens={r.itens} repeticoes={r.repeticoes ?? 1} />}
           {aba === "parametros" && (
             <ParametrosTela
               pav={pav}
@@ -219,15 +219,21 @@ function Pendencias({ lista }: { lista: Pendencia[] }) {
   );
 }
 
-function Quantitativos({ itens }: { itens: Item[] }) {
+function Quantitativos({ itens, repeticoes }: { itens: Item[]; repeticoes: number }) {
   const porDisciplina = useMemo(() => {
     const m = new Map<string, Item[]>();
     itens.forEach((i) => m.set(i.disciplina, [...(m.get(i.disciplina) ?? []), i]));
     return [...m.entries()];
   }, [itens]);
   if (!porDisciplina.length) return <p className="discreto">Nenhum item encontrado. Confira os nomes das camadas na aba Camadas.</p>;
+  const valor = (v: number | null | undefined) => (v == null ? <span className="selo sev-bloqueante">pendente</span> : num(v));
   return (
     <>
+      {repeticoes > 1 && (
+        <p className="faixa">
+          O pavimento se repete {repeticoes} vezes: a tabela mostra a quantidade de um pavimento e o total com as repetições.
+        </p>
+      )}
       {porDisciplina.map(([disc, lista]) => (
         <section key={disc} className="cartao">
           <h2>{disc}</h2>
@@ -237,7 +243,8 @@ function Quantitativos({ itens }: { itens: Item[] }) {
                 <th>Código</th>
                 <th>Descrição</th>
                 <th>Detalhe</th>
-                <th className="num">Quantidade</th>
+                <th className="num">{repeticoes > 1 ? "Por pavimento" : "Quantidade"}</th>
+                {repeticoes > 1 && <th className="num">Total (×{repeticoes})</th>}
                 <th>Un.</th>
                 <th>Observação</th>
               </tr>
@@ -248,7 +255,8 @@ function Quantitativos({ itens }: { itens: Item[] }) {
                   <td className="codigo">{i.codigo}</td>
                   <td>{i.descricao}</td>
                   <td>{i.detalhe ?? ""}</td>
-                  <td className="num">{i.quantidade === null ? <span className="selo sev-bloqueante">pendente</span> : num(i.quantidade)}</td>
+                  <td className="num">{valor(i.quantidade)}</td>
+                  {repeticoes > 1 && <td className="num">{valor(i.quantidade_total)}</td>}
                   <td>{i.unidade}</td>
                   <td className="obs">{i.observacao ?? ""}</td>
                 </tr>
@@ -328,7 +336,8 @@ function ParametrosTela({
   for (const a of acabamentos?.alturas_parede ?? []) {
     const r = porNome.get(a.parametro) ?? { nome: a.nome, parametro: a.parametro, codigos: new Set(), corte: null };
     r.codigos.add(a.codigo);
-    if (a.origem_altura === "corte" && a.altura_m != null) r.corte = a.altura_m;
+    const corte = a.altura_corte_m ?? (a.origem_altura === "corte" ? a.altura_m : null);
+    if (corte != null) r.corte = corte;
     porNome.set(a.parametro, r);
   }
   const ambientes = [...porNome.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
@@ -386,13 +395,7 @@ function ParametrosTela({
           const k = a.parametro;
           const ateLaje = valores[k] === "laje" || valores[k] === "teto";
           const codigos = [...a.codigos].sort().join(", ");
-          if (a.corte != null)
-            return (
-              <label key={k}>
-                {a.nome} (parede {codigos})
-                <input value={`${num(a.corte)} m, lida no corte`} disabled />
-              </label>
-            );
+          const digitada = (valores[k] ?? "").trim() !== "";
           return (
             <label key={k}>
               {a.nome} (parede {codigos})
@@ -401,8 +404,13 @@ function ParametrosTela({
                 value={ateLaje ? "" : (valores[k] ?? "")}
                 disabled={ateLaje}
                 onChange={(e) => setValores({ ...valores, [k]: e.target.value })}
-                placeholder={ateLaje ? textoLaje : "não está no corte: altura em m"}
+                placeholder={ateLaje ? textoLaje : a.corte != null ? `${num(a.corte)} m, lida no corte` : "não está no corte: altura em m"}
               />
+              {a.corte != null && (
+                <span className="discreto pequeno">
+                  {digitada ? `Substitui ${num(a.corte)} m do corte. Apague para voltar a ela.` : "Digite só se quiser substituir a do corte."}
+                </span>
+              )}
               <span className="marcar">
                 <input
                   type="checkbox"

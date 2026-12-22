@@ -253,7 +253,7 @@ function Arquitetura({ pav, aoMudar }: { pav: Pavimento; aoMudar: () => void }) 
                 <td className="num">
                   <span className="acoes-linha">
                     {a.status === "concluida" && <a href={`#/analises/${a.id}`}>Abrir análise</a>}
-                    {a.status === "erro" && (
+                    {(a.status === "erro" || a.status === "concluida") && (
                       <button
                         className="secundario-btn"
                         onClick={() =>
@@ -443,7 +443,7 @@ function Cortes({ pav, aoMudar, aoErrar }: { pav: Pavimento; aoMudar: () => void
       )}
       <p className="discreto pequeno">
         Alturas tiradas de cortes valem só para os ambientes que aparecem cortados e precisam de conferência. Os demais ficam como pendência
-        até a altura ser informada em Parâmetros. Depois de adicionar ou remover cortes, use Reprocessar na análise.
+        até a altura ser informada em Parâmetros. Depois de adicionar, remover ou mudar a unidade de um corte, use Reprocessar na análise.
       </p>
       {pav.cortes.length > 0 && (
         <ul className="lista-cortes">
@@ -451,6 +451,25 @@ function Cortes({ pav, aoMudar, aoErrar }: { pav: Pavimento; aoMudar: () => void
             <li key={c.id}>
               {c.nome} <span className="discreto pequeno">({mb(c.tamanho)} MB)</span>
               {c.conversao && <span className="discreto pequeno"> · {c.conversao}</span>}
+              <label className="unidade-corte pequeno">
+                Unidade{" "}
+                <select
+                  value={c.unidade ?? ""}
+                  aria-label={`Unidade do corte ${c.nome}`}
+                  onChange={(e) =>
+                    api
+                      .definirUnidadeCorte(c.id, e.target.value || null)
+                      .then(aoMudar)
+                      .catch((err) => aoErrar((err as Error).message))
+                  }
+                >
+                  <option value="">a do arquivo</option>
+                  <option value="mm">milímetro</option>
+                  <option value="cm">centímetro</option>
+                  <option value="dm">decímetro</option>
+                  <option value="m">metro</option>
+                </select>
+              </label>
               {c.tamanho > 100 * 1048576 && <span className="discreto pequeno"> · arquivo grande: a leitura leva alguns minutos</span>}
               <Excluir
                 pergunta={`Excluir o corte ${c.nome}? Use Reprocessar nas análises depois.`}

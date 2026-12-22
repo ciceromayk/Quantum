@@ -76,6 +76,30 @@ function navegador() {
   return chromium.launch(exe ? { executablePath: exe } : {});
 }
 
+/** Motor que não carrega (site atualizado com a aba aberta, rede fora) tem de virar erro na tela, não "Processando" eterno. */
+async function motorQueNaoCarrega(nav, url) {
+  const ctx = await nav.newContext();
+  try {
+    const p = await ctx.newPage();
+    await ctx.route(/motor\.worker/, (r) => r.fulfill({ status: 404, body: "" }));
+    await p.goto(url);
+    await p.getByPlaceholder("Ex.: Edifício IDGP").fill("Motor fora");
+    await p.getByRole("button", { name: "Criar" }).click();
+    await p.getByPlaceholder("Ex.: Pavimento tipo").fill("Tipo");
+    await p.getByRole("button", { name: "Adicionar" }).click();
+    await p
+      .locator("label:has-text('Enviar DXF / DWG') input[type=file]")
+      .setInputFiles({ name: "vazio.dxf", mimeType: "application/dxf", buffer: Buffer.from("  0\nSECTION\n  2\nENTITIES\n  0\nENDSEC\n  0\nEOF\n") });
+    await p.getByText(/O motor de cálculo não carregou/).waitFor({ timeout: 20_000 });
+    await p.getByRole("button", { name: "Reprocessar" }).waitFor({ timeout: 5_000 });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await ctx.close();
+  }
+}
+
 const MOTOR_MORREU = /fatal error|Pyodide has suffered|TopologyException|RuntimeError: unreachable|Aborted\(/i;
 
 async function main() {
@@ -123,6 +147,8 @@ async function main() {
   }
 
   try {
+    if (await motorQueNaoCarrega(nav, url)) etapa("motor que não carrega vira erro na tela");
+    else falhas.push("Com o motor fora do ar, a análise não mostrou erro nem Reprocessar.");
     await pagina.goto(url);
     await pagina.getByRole("heading", { name: "Empreendimentos" }).waitFor({ timeout: 60_000 });
     etapa("site abriu");

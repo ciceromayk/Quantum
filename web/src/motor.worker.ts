@@ -7,7 +7,7 @@ const PYODIDE_CFG: string = import.meta.env.VITE_PYODIDE_URL || "https://cdn.jsd
 // Pacotes que já vêm compilados na distribuição do Pyodide.
 const PACOTES_PYODIDE = ["numpy", "pyyaml", "fonttools", "pyparsing", "typing-extensions", "shapely"];
 
-type Pedido = { id: number; dxf: Blob; parametros: Record<string, number | string>; unidade: string | null; basePy: string; cortes?: { nome: string; dados: Blob }[] };
+type Pedido = { id: number; dxf: Blob; parametros: Record<string, number | string>; unidade: string | null; basePy: string; cortes?: { nome: string; dados: Blob; unidade?: string | null }[] };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let pyodide: any = null;
@@ -60,12 +60,12 @@ self.onmessage = async (ev: MessageEvent<Pedido>) => {
     pyodide.FS.mkdirTree(dir);
     pyodide.FS.mount(pyodide.FS.filesystems.WORKERFS, { blobs }, dir);
     const caminho = `${dir}/planta.dxf`;
-    const caminhosCortes = cortes.map((_, i) => `${dir}/corte_${i}.dxf`);
+    const listaCortes = cortes.map((c, i) => ({ caminho: `${dir}/corte_${i}.dxf`, nome: c.nome, unidade: c.unidade ?? null }));
     if (cortes.length) avisar(id, `Lendo o DXF, ${cortes.length} corte(s) e rodando os agentes…`);
     let texto: string;
     try {
       const modulo = pyodide.pyimport("quantum.navegador");
-      texto = modulo.processar_dxf(caminho, JSON.stringify(parametros), unidade, JSON.stringify(caminhosCortes));
+      texto = modulo.processar_dxf(caminho, JSON.stringify(parametros), unidade, JSON.stringify(listaCortes));
       modulo.destroy?.();
     } finally {
       pyodide.FS.unmount(dir);
