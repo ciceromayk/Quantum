@@ -124,6 +124,19 @@ Quando o DXF é uma planta de acabamentos, o agente de acabamentos:
     de parede** (ponta de alvenaria, viradinha) não é requadro: as duas faces são paralelas mas
     não estão no mesmo plano, então a virada fica no contorno e entra no perímetro de parede.
 
+## Quantidades: o que vale em cada coluna
+
+- **Por pavimento e total.** O relatório, o Excel e a aba Quantitativos mostram a quantidade de um
+  pavimento e o total com as repetições. O orçamento usa o total.
+- **Altura digitada vence a do corte.** Se o ambiente tem altura em Parâmetros, ela substitui a lida
+  no corte e um alerta mostra as duas. Apagar o valor volta à altura do corte.
+- **Vão sem medida no quadro** deixa sem quantidade a parede em que está (e os insumos dela). Na
+  planilha de paredes, linha com dado faltando mostra "pendente", nunca zero.
+- **Alvenaria e drywall são medidos no eixo** da parede, entre as duas faces, e não pela soma das
+  linhas. Linha que ficou longe de qualquer eixo vira alerta. Parede desenhada com uma linha só, sem
+  face paralela, segue pela soma das linhas quando a camada inteira é assim.
+- **Corte sem unidade** vira pendência e não derruba a análise: informe a unidade na lista de cortes.
+
 ## Só o Model e visualizador
 
 - O Quantum lê **só o Model** do arquivo. Pranchas (layouts/paper space) repetem o desenho em

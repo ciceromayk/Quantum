@@ -406,6 +406,13 @@ def detectar_paredes(caminho: str | Path, config: dict | None = None, unidade: s
     d = desenho if desenho is not None and getattr(desenho, "modelspace", None) is not None else carregar(caminho, unidade=unidade)
     f = d.fator_m or 1.0
     msp = d.modelspace
+    # a mesma detecção serve ao quantitativo de alvenaria e à planta falada: não calcula duas vezes
+    existentes = set(d.camadas) | {c.dxf.name for c in msp.doc.layers}
+    chave_cache = (tuple(tuple(sorted(existentes & set(cfg[k]))) for k in ("camadas_alvenaria", "camadas_drywall")),
+                   *(cfg[k] for k in ("espessura_min_m", "espessura_max_m", "comprimento_min_m")))
+    cache = d.__dict__.setdefault("_paredes_por_eixo", {})
+    if chave_cache in cache:
+        return cache[chave_cache]
     emin, emax, cmin = cfg["espessura_min_m"], cfg["espessura_max_m"], cfg["comprimento_min_m"]
     paredes: list[Parede] = []
     regioes = []
@@ -439,7 +446,33 @@ def detectar_paredes(caminho: str | Path, config: dict | None = None, unidade: s
         if cand and (m := min(cand))[0] <= DIST_TEXTO_ALTURA_M:
             paredes[m[1]].altura_texto, paredes[m[1]].texto_altura = h, re.sub(r"\s+", " ", t).strip()
     resumo = {"fator_m": f, "unidade": d.unidade, "rotulos": len(rotulos), "arquivo": str(caminho)}
+    cache[chave_cache] = (paredes, resumo)
     return paredes, resumo
+
+
+def linhas_sem_eixo(msp, camadas: set[str], paredes: list[Parede], f: float, minimo_m: float = 0.30) -> tuple[float, float]:
+    """(metros de linha de parede longe de qualquer eixo, metros de linha no total), sem repetidas.
+
+    Mostra o que a detecção pode ter deixado de fora. Linha menor que `minimo_m` é topo ou detalhe de
+    parede e não conta. Só mede distância (sem overlay do GEOS)."""
+    unicas = {}
+    for a, b in _segmentos(msp, camadas, f):
+        if math.dist(a, b) >= minimo_m:
+            unicas[tuple(sorted(((round(a[0], 3), round(a[1], 3)), (round(b[0], 3), round(b[1], 3)))))] = (a, b)
+    eixos = [LineString(p.pontos) for p in paredes]
+    arvore = STRtree(eixos)
+    fora = total = 0.0
+    for a, b in unicas.values():
+        comp = math.dist(a, b)
+        n = max(1, round(comp / 0.1))
+        total += comp
+        for i in range(n):
+            t = (i + 0.5) / n
+            q = Point(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+            k = arvore.nearest(q)
+            if k is None or eixos[k].distance(q) > paredes[k].espessura_m / 2 + 0.06:
+                fora += comp / n
+    return fora, total
 
 
 def gravar(caminho_origem: str | Path, paredes: list[Parede], saida: str | Path, fator_m: float, doc=None) -> None:

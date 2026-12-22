@@ -55,6 +55,8 @@ interface DocumentoReg extends DocumentoResumo {
 export interface CorteResumo {
   id: number;
   nome: string;
+  /** Unidade informada pelo usuário; vazia = a do cabeçalho do arquivo ($INSUNITS). */
+  unidade?: string | null;
   tamanho: number;
   criado_em: string;
   conversao?: string | null;
@@ -92,6 +94,7 @@ export interface ParedeAmbiente {
   parametro: string; // chave do parâmetro de altura deste ambiente (altura_ambiente_<NOME>)
   altura_m: number | null;
   origem_altura: string | null;
+  altura_corte_m?: number | null; // lida no corte, mesmo quando a digitada a substitui
   perimetro_m: number | null;
   area_bruta_m2: number | null;
   desconto_vaos_m2: number | null;
@@ -152,7 +155,8 @@ export interface Item {
   codigo: string;
   descricao: string;
   unidade: string;
-  quantidade: number | null;
+  quantidade: number | null; // de um pavimento
+  quantidade_total?: number | null; // × repetições (análises antigas não têm)
   camadas: string[];
   detalhe: string | null;
   handles: string[];
@@ -174,6 +178,7 @@ export interface Resultado {
   pendencias: Pendencia[];
   camadas_nao_classificadas: Record<string, number>;
   parametros: Parametros;
+  repeticoes?: number;
   acabamentos?: Acabamentos | Record<string, never>;
   paineis?: Paineis | Record<string, never>;
   aviso: string;
@@ -331,23 +336,44 @@ function rodarNoMotor(
   dxf: Blob,
   parametros: Record<string, number | string>,
   unidade: string | null,
-  cortes: { nome: string; dados: Blob }[],
+  cortes: { nome: string; dados: Blob; unidade?: string | null }[],
   aoProgredir: (etapa: string) => void,
 ): Promise<RelatorioReg> {
   const id = ++seq;
   const w = motor();
   return new Promise((ok, falha) => {
+    const parar = () => {
+      w.removeEventListener("message", ouvir);
+      w.removeEventListener("error", caiu);
+      w.removeEventListener("messageerror", caiu);
+    };
+    // O worker que não carrega (site atualizado com a aba aberta, rede fora) ou que morre não manda
+    // mensagem: sem isto a análise ficaria "Processando" para sempre e travaria a fila.
+    const caiu = (ev: Event) => {
+      parar();
+      w.terminate();
+      if (worker === w) worker = null; // o próximo pedido abre um motor novo
+      const detalhe = (ev as ErrorEvent).message;
+      falha(
+        new Error(
+          `O motor de cálculo não carregou ou parou de responder${detalhe ? ` (${detalhe})` : ""}. ` +
+            "Confira a internet, recarregue a página e use Reprocessar.",
+        ),
+      );
+    };
     const ouvir = (ev: MessageEvent) => {
       const m = ev.data;
       if (m.id !== id) return;
       if (m.tipo === "progresso") aoProgredir(m.etapa);
       else {
-        w.removeEventListener("message", ouvir);
+        parar();
         if (m.tipo === "ok") ok(m.saida as RelatorioReg);
         else falha(new Error(m.erro));
       }
     };
     w.addEventListener("message", ouvir);
+    w.addEventListener("error", caiu);
+    w.addEventListener("messageerror", caiu);
     const basePy = new URL("py/", document.baseURI).href;
     // Blobs vão por referência: o worker lê direto do disco, sem copiar o arquivo inteiro na memória.
     w.postMessage({ id, dxf, parametros, unidade, basePy, cortes });
@@ -376,7 +402,7 @@ async function processar(analiseId: number) {
   try {
     const cortes = (await banco.todos<CorteReg>("cortes"))
       .filter((c) => c.pavimento_id === pav.id)
-      .map((c) => ({ nome: c.nome, dados: comoBlob(c.dados) }));
+      .map((c) => ({ nome: c.nome, dados: comoBlob(c.dados), unidade: c.unidade ?? null }));
     // nome e repetições do pavimento vão para a planilha padrão de paredes (não são medidas)
     const params = { ...pav.parametros, _pavimento: pav.nome, _repeticoes: pav.repeticoes };
     const saida = await rodarNoMotor(dxf, params, pav.unidade, cortes, (etapa) => {
@@ -415,7 +441,7 @@ export async function recuperarInterrompidas() {
 async function montarPavimento(p: PavimentoReg, analises: AnaliseReg[]): Promise<Pavimento> {
   const cortes = (await banco.todos<CorteReg>("cortes"))
     .filter((c) => c.pavimento_id === p.id)
-    .map(({ id, nome, tamanho, criado_em, conversao }) => ({ id, nome, tamanho, criado_em, conversao }));
+    .map(({ id, nome, tamanho, criado_em, conversao, unidade }) => ({ id, nome, tamanho, criado_em, conversao, unidade }));
   const documentos = (await banco.todos<DocumentoReg>("documentos"))
     .filter((d) => d.pavimento_id === p.id)
     .map(({ id, disciplina, nome, tamanho, formato, criado_em }) => ({ id, disciplina: disciplinaDe({ disciplina }), nome, tamanho, formato, criado_em }));
@@ -570,6 +596,11 @@ export const api = {
     } catch (e) {
       throw new Error(`Não foi possível guardar o corte no navegador (${(e as Error).message || e}). Libere espaço em disco ou remova análises antigas.`);
     }
+  },
+  /** Unidade do corte, para arquivo sem $INSUNITS (ou com o cabeçalho errado). Vale ao reprocessar. */
+  definirUnidadeCorte: async (id: number, unidade: string | null) => {
+    const c = exigir(await banco.obter<CorteReg>("cortes", id), "Corte");
+    await banco.gravar("cortes", { ...c, unidade });
   },
   removerCorte: async (id: number) => banco.apagar("cortes", id),
 

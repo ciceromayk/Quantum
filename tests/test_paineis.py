@@ -107,8 +107,9 @@ def test_repeticoes_do_pavimento(tmp_path):
     rel = analisar(arq, parametros={**PAR, "_repeticoes": 3})
     st = next(l for l in rel.paineis["linhas"] if l["especificacao"] == "PERFIL 70MM + ST + ST")
     assert st["rep"] == 3 and st["area_total_m2"] == pytest.approx(3 * 2 * 4 * 2.63)
-    it = {i.codigo: i.quantidade for i in rel.itens if i.disciplina == "paredes"}
-    assert it["INS-MARCACAO-DE-TIJOLO-CERAMICO-(M)"] == pytest.approx(3 * 23.0)
+    it = {i.codigo: i for i in rel.itens if i.disciplina == "paredes"}
+    assert it["INS-MARCACAO-DE-TIJOLO-CERAMICO-(M)"].quantidade == pytest.approx(23.0)
+    assert it["INS-MARCACAO-DE-TIJOLO-CERAMICO-(M)"].quantidade_total == pytest.approx(3 * 23.0)
 
 
 def test_id_em_atributo_e_chamada_em_mm(tmp_path):

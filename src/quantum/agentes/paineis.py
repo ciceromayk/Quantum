@@ -454,11 +454,12 @@ class AgentePaineis:
             cols = sorted(j["colunas"])
             nome_col = cols[0] if len(cols) == 1 or not cols[0].startswith("COLUNA") else \
                 "COLUNA " + "/".join(c.split()[-1] for c in cols)
-            area_vaos, descontados = 0.0, []
+            area_vaos, descontados, sem_medida = 0.0, [], []
             for v in j["vaos"]:
                 q = quadro.get(v)
                 if not q or "largura" not in q or "altura" not in q:
                     sem_quadro.add(v)
+                    sem_medida.append(v)
                     continue
                 a = q["largura"] * q["altura"]
                 if a > LIMITE_VAO_M2:  # critério da planilha padrão: desconta a área total do vão
@@ -466,6 +467,8 @@ class AgentePaineis:
                     descontados.append(v)
             h = j["altura"]
             area = None if h is None else j["perimetro"] * h
+            # vão sem medida: não dá para saber se desconta, então a linha fica sem área líquida
+            pendente = area is None or bool(sem_medida)
             linhas.append({
                 "coluna": nome_col, "pavimento": self.pavimento, "ambiente": j["ambiente"],
                 "classificacao": j["classificacao"], "especificacao": j["especificacao"],
@@ -477,14 +480,15 @@ class AgentePaineis:
                 "origem_altura": "texto do desenho" if j["elemento"].endswith("(TEXTO DO DESENHO)") else
                 "nota H= (viga)" if j["elemento"] == "VIGA" else "pé-esquerdo − contrapiso − laje",
                 "area_parede_m2": None if area is None else round(area, 4),
-                "esquadrias": "/".join(descontados), "area_esquadrias_m2": round(area_vaos, 4),
-                "area_total_m2": None if area is None else round(self.rep * len(cols) * (area - area_vaos), 4),
-                "vaos_lidos": sorted(j["vaos"]), "handles": j["handles"],
+                "esquadrias": "/".join(descontados), "area_esquadrias_m2": None if sem_medida else round(area_vaos, 4),
+                "area_total_m2": None if pendente else round(self.rep * len(cols) * (area - area_vaos), 4),
+                "vaos_sem_medida": sorted(set(sem_medida)), "vaos_lidos": sorted(j["vaos"]), "handles": j["handles"],
             })
         linhas.sort(key=lambda l: (ESPECIFICACOES.index(l["especificacao"]), not l["coluna"].startswith("COLUNA"), l["coluna"]))
         if sem_quadro:
             pend.append(Pendencia(DISC, Severidade.BLOQUEANTE,
-                                  "Esquadrias da planta sem largura e altura no quadro: " + ", ".join(sorted(sem_quadro)) + ".",
+                                  "Esquadrias da planta sem largura e altura no quadro: " + ", ".join(sorted(sem_quadro))
+                                  + ". As paredes desses vãos ficam sem quantidade.",
                                   acao_sugerida="Preencha o quadro de esquadrias em Parâmetros (largura e altura de cada ID)."))
         if any(l["altura_m"] is None for l in linhas):
             pend.append(Pendencia(DISC, Severidade.BLOQUEANTE,
@@ -498,19 +502,17 @@ class AgentePaineis:
 
     # ------------------------------------------------------------------ insumos
     @staticmethod
-    def insumos(l: dict) -> dict[str, float]:
-        """Mesmas regras das fórmulas da planilha padrão."""
+    def insumos(l: dict) -> dict[str, float | None]:
+        """Mesmas regras das fórmulas da planilha padrão. None = depende de área ainda pendente."""
         esp, at = l["especificacao"], l["area_total_m2"]
-        out: dict[str, float] = {}
-        if at is None:
-            return out
+        out: dict[str, float | None] = {}
         p = perfil(esp)
         if p:
             out[{"48": "ESTRUTURA METÁLICA DRYWALL DE 48MM (M2)", "70": "ESTRUTURA METÁLICA DRYWALL DE 70MM (M2)",
                  "90": "ESTRUTURA METÁLICA STEEL FRAME 90MM (M2)"}[p]] = at
             out["MARCAÇÃO DRYWALL (M2)"] = at
             for c, n in faces(esp).items():
-                out[f"CHAPA {c} (M2)"] = out.get(f"CHAPA {c} (M2)", 0) + at * n
+                out[f"CHAPA {c} (M2)"] = None if at is None else at * n
         elif esp.startswith("ALVENARIA"):
             out["MARCAÇÃO DE TIJOLO CERÂMICO (M)"] = l["rep"] * l["qtde"] * l["perimetro_m"]
             cm = re.search(r"(\d+)CM", esp).group(1)
@@ -523,15 +525,12 @@ class AgentePaineis:
     def _itens(self, linhas: list[dict]) -> list[ItemQuantitativo]:
         tot: dict[str, float | None] = {}
         for l in linhas:
-            if l["area_total_m2"] is None:
-                for k in ("parede:" + l["especificacao"],):
-                    tot[k] = None
-                continue
-            k = "parede:" + l["especificacao"]
-            if tot.get(k, 0) is not None:
-                tot[k] = tot.get(k, 0) + l["area_total_m2"]
-            for nome, v in self.insumos(l).items():
-                tot["insumo:" + nome] = (tot.get("insumo:" + nome) or 0) + v
+            parcelas = {"parede:" + l["especificacao"]: l["area_total_m2"],
+                        **{"insumo:" + nome: v for nome, v in self.insumos(l).items()}}
+            for k, v in parcelas.items():
+                # uma parcela pendente deixa o total pendente: soma pela metade pareceria completa
+                anterior = tot.get(k, 0.0)
+                tot[k] = None if v is None or anterior is None else anterior + v
         itens = []
         for k, v in tot.items():
             tipo, nome = k.split(":", 1)

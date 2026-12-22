@@ -480,19 +480,31 @@ class AgenteAcabamentos:
         out = []
         faltam_vao: dict[str, dict] = {}  # chave -> {tipo, largura, n, ambientes, falta}
         nao_cortados: list[Ambiente] = []
+        trocadas: dict[str, tuple[float | None, float]] = {}  # ambiente -> (altura digitada, altura do corte)
         for cod in sorted(grupos):
             amb = grupos[cod]
             h_cod = self._altura(cod)
             alturas: dict[str, tuple[float, str]] = {}  # handle -> (altura, origem)
+            do_corte: dict[str, float] = {}  # handle -> altura lida no corte, usada ou não
             for a in amb:
                 hc = self._altura_de_corte(a.nome)
                 if hc is None:
                     nao_cortados.append(a)
+                else:
+                    do_corte[a.handle] = hc
                 ha = self._altura_ambiente(a.nome)
                 bruto_a = self.par.get(f"altura_ambiente_{_chave(a.nome)}")
                 bruto_c = self.par.get(f"altura_parede_{cod}")
                 ate_laje = lambda v: isinstance(v, str) and v.strip().lower() in ("teto", "laje")
-                if hc is not None:
+                if hc is not None and bruto_a not in (None, ""):
+                    # o que o usuário digita para o ambiente vence o corte (que pode ter casado por nome
+                    # parecido); "laje" sem pé-direito fica pendente, em vez de voltar calado ao corte
+                    self.aproximados.pop(a.nome, None)
+                    trocadas[a.nome] = (ha, hc)
+                    if ha is not None:
+                        origem = "pé-direito − laje" if ate_laje(bruto_a) else "informada no ambiente"
+                        alturas[a.handle] = (ha, f"{origem}, substitui {_m(hc)} do corte")
+                elif hc is not None:
                     alturas[a.handle] = (hc, "corte")
                 elif ha is not None:
                     alturas[a.handle] = (ha, "pé-direito − laje" if ate_laje(bruto_a) else "informada no ambiente")
@@ -505,6 +517,7 @@ class AgenteAcabamentos:
                 h = alturas.get(a.handle, (None, ""))[0]
                 reg = {
                     "nome": a.nome, "codigo": cod, "handle": a.handle, "altura_m": h,
+                    "altura_corte_m": do_corte.get(a.handle),
                     "parametro": f"altura_ambiente_{_chave(a.nome)}",
                     "origem_altura": alturas.get(a.handle, (None, None))[1], "perimetro_m": a.perimetro_m,
                     "area_bruta_m2": None, "desconto_vaos_m2": None, "area_liquida_m2": None, "vaos": [],
@@ -568,6 +581,13 @@ class AgenteAcabamentos:
                 handles=[a.handle for a in amb], observacao=obs,
             ))
 
+        if trocadas:
+            lista = "; ".join(f"{n}: {'pendente' if ha is None else _m(ha)} (corte: {_m(hc)})" for n, (ha, hc) in sorted(trocadas.items()))
+            pend.append(Pendencia(
+                DISC, Severidade.ALERTA,
+                f"Altura informada em Parâmetros usada no lugar da altura do corte em {len(trocadas)} ambiente(s): {lista}.",
+                acao_sugerida="Para voltar à altura do corte, apague o valor do ambiente em Parâmetros.",
+            ))
         if self.cortes_enviados and nao_cortados:
             nomes = sorted({a.nome for a in nao_cortados})
             com = [n for n in nomes if self._altura_ambiente(n) is not None]

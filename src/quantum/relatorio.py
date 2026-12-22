@@ -33,6 +33,7 @@ def para_markdown(rel: Relatorio) -> str:
         f"- Arquivo: `{Path(d.arquivo).name}` (DXF {d.versao_dxf})",
         f"- Unidade: {d.unidade or 'DESCONHECIDA'} ({d.origem_unidade})",
         f"- Entidades no espaço do modelo: {len(d.entidades)}",
+        f"- Repetições do pavimento: {rel.repeticoes}",
     ]
     if rel.parametros:
         L.append("- Parâmetros informados: " + ", ".join(f"{k} = {v}" + ("" if isinstance(v, str) else " m") for k, v in rel.parametros.items()))
@@ -58,17 +59,17 @@ def para_markdown(rel: Relatorio) -> str:
     if not disciplinas:
         L += ["", "Nenhum item encontrado. Verifique se os nomes de camada seguem as regras (`--regras`)."]
     for disc, itens in disciplinas.items():
-        L += ["", f"### {disc}", "", "| Código | Descrição | Detalhe | Qtd. | Un. | Camadas | Observação |", "|---|---|---|---:|---|---|---|"]
+        L += ["", f"### {disc}", "", f"| Código | Descrição | Detalhe | Qtd. por pavimento | Total (×{rel.repeticoes}) | Un. | Camadas | Observação |", "|---|---|---|---:|---:|---|---|---|"]
         for i in itens:
             L.append(
-                f"| {i.codigo} | {i.descricao} | {i.detalhe or ''} | {_fmt(i.quantidade)} | {i.unidade} "
+                f"| {i.codigo} | {i.descricao} | {i.detalhe or ''} | {_fmt(i.quantidade)} | {_fmt(i.quantidade_total)} | {i.unidade} "
                 f"| {', '.join(i.camadas)} | {i.observacao or ''} |"
             )
 
     paredes = (rel.acabamentos or {}).get("alturas_parede") or []
     if paredes:
         L += ["", "### Revestimento de parede por ambiente", "",
-              "Altura usada em cada ambiente e vãos descontados (só os acima de 2 m²).", "",
+              "Valores de um pavimento. Altura usada em cada ambiente e vãos descontados (só os acima de 2 m²).", "",
               "| Ambiente | Parede | Altura (m) | Origem da altura | Perímetro (m) | Bruta (m²) | Vãos descontados (m²) | Líquida (m²) |",
               "|---|---|---:|---|---:|---:|---:|---:|"]
         for a in paredes:
@@ -132,15 +133,17 @@ def para_xlsx(rel: Relatorio, caminho: str | Path) -> None:
     ws.append([])
     ws.append(["Arquivo", Path(rel.desenho.arquivo).name])
     ws.append(["Unidade", rel.desenho.unidade or "DESCONHECIDA", rel.desenho.origem_unidade])
+    ws.append(["Repetições do pavimento", rel.repeticoes])
     for k, v in rel.parametros.items():
         ws.append([f"Parâmetro {k}" + ("" if isinstance(v, str) else " (m)"), v])
 
     ws.append(["Quantidades líquidas, sem perdas: nenhum percentual de perda ou quebra é aplicado."])
 
     q = wb.create_sheet("Quantitativos")
-    q.append(["Disciplina", "Código", "Descrição", "Detalhe", "Quantidade", "Unidade", "Camadas", "Observação"])
+    q.append(["Disciplina", "Código", "Descrição", "Detalhe", "Quantidade por pavimento",
+              f"Total com repetições (×{rel.repeticoes})", "Unidade", "Camadas", "Observação"])
     for i in rel.itens:
-        q.append([i.disciplina, i.codigo, i.descricao, i.detalhe, i.quantidade, i.unidade, ", ".join(i.camadas), i.observacao])
+        q.append([i.disciplina, i.codigo, i.descricao, i.detalhe, i.quantidade, i.quantidade_total, i.unidade, ", ".join(i.camadas), i.observacao])
 
     p = wb.create_sheet("Pendências")
     p.append(["Severidade", "Disciplina", "Mensagem", "Camada", "Ação sugerida", "Handles"])
@@ -176,7 +179,7 @@ def para_xlsx(rel: Relatorio, caminho: str | Path) -> None:
             w.append([x["nome"], x["codigo"], x["altura_m"], x["origem_altura"] or "não informada", x["perimetro_m"],
                       x["area_bruta_m2"], x["desconto_vaos_m2"], x["area_liquida_m2"], vaos])
         w.append([])
-        w.append(["Só vãos de porta e janela com área acima de 2 m² são descontados. Sem perdas."])
+        w.append(["Valores de um pavimento. Só vãos de porta e janela com área acima de 2 m² são descontados. Sem perdas."])
 
     if rel.paineis.get("linhas"):
         _folhas_paineis(wb, rel)
@@ -232,19 +235,25 @@ def _folhas_paineis(wb, rel: Relatorio) -> None:
         esp = l["especificacao"]
         fc = faces(esp)
         pf = perfil(esp)
-        mult = lambda n: f"=U{r}*{n}" if n else 0
+        # célula vazia vale zero numa conta do Excel: sem todos os dados, a fórmula mostra "pendente"
+        # (e calcula sozinha se o valor que falta for digitado na planilha)
+        se = lambda cond, conta: f'=IF({cond},{conta},"pendente")'
+        da_area = lambda conta: se(f"ISNUMBER(U{r})", conta)
+        mult = lambda n: da_area(f"U{r}*{n}") if n else 0
         cm = esp.split("DE ")[-1].replace("CM", "") if esp.startswith("ALVENARIA") else None
         valores = [
             "", arq, "", l["coluna"], l["pavimento"], l["ambiente"], l["classificacao"], esp, l["rep"], l["qtde"],
             l["perimetro_m"], l["pe_esquerdo"], l["contrapiso"], l["elemento"], l["altura_elemento"],
-            f"=L{r}-M{r}-O{r}", f"=K{r}*P{r}", l["esquadrias"] or None, l["area_esquadrias_m2"], f"=S{r}",
-            f"=I{r}*J{r}*(Q{r}-T{r})", f"=SUM(AA{r}:AC{r})",
+            se(f"COUNT(L{r},M{r},O{r})=3", f"L{r}-M{r}-O{r}"), se(f"ISNUMBER(P{r})", f"K{r}*P{r}"),
+            "/".join(filter(None, [l["esquadrias"], *(f"{v} (sem medida)" for v in l["vaos_sem_medida"])])) or None,
+            "pendente" if l["area_esquadrias_m2"] is None else l["area_esquadrias_m2"], f"=S{r}",
+            se(f"AND(ISNUMBER(Q{r}),ISNUMBER(T{r}))", f"I{r}*J{r}*(Q{r}-T{r})"), da_area(f"SUM(AA{r}:AC{r})"),
             mult(fc.get("ST", 0)), mult(fc.get("RU", 0)), mult(fc.get("GR", 0)), None,
-            f"=U{r}" if pf == "48" else None, f"=U{r}" if pf == "70" else None, f"=U{r}" if pf == "90" else None,
+            *(da_area(f"U{r}") if pf == n else None for n in ("48", "70", "90")),
             None, None,
             f"=I{r}*J{r}*K{r}" if cm else None,
-            f"=U{r}" if cm == "9" else None, f"=U{r}" if cm == "14" else None, f"=U{r}" if cm == "19" else None,
-            f"=I{r}*J{r}*K{r}" if esp.startswith("BLOCO") else None, f"=U{r}" if esp.startswith("BLOCO") else None,
+            *(da_area(f"U{r}") if cm == n else None for n in ("9", "14", "19")),
+            f"=I{r}*J{r}*K{r}" if esp.startswith("BLOCO") else None, da_area(f"U{r}") if esp.startswith("BLOCO") else None,
         ]
         for i, v in enumerate(valores, start=1):
             ws.cell(r, i, v)
@@ -288,6 +297,9 @@ def _folhas_paineis(wb, rel: Relatorio) -> None:
     rs.cell(k, 1, "Total Geral").font = Font(bold=True)
     for j, c in enumerate(RESUMO_PAINEIS, start=2):
         rs.cell(k, j, f"=SUM('Paredes e Paineis'!{c}{lin}:{c}{fim})").font = Font(bold=True)
+    # soma do Excel pula texto: sem este aviso, um total com linhas pendentes pareceria completo
+    area = f"'Paredes e Paineis'!U{lin}:U{fim}"
+    rs.cell(k + 2, 1, f'=IF(COUNTIF({area},"pendente")>0,"ATENÇÃO: "&COUNTIF({area},"pendente")&" linha(s) pendente(s) fora destes totais","")').font = Font(bold=True, color="C00000")
     rs.column_dimensions["A"].width = 22
     for j in range(2, len(RESUMO_PAINEIS) + 2):
         rs.column_dimensions[get_column_letter(j)].width = 16

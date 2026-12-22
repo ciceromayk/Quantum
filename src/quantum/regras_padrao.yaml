@@ -40,6 +40,7 @@ disciplinas:
           Valor escrito pelo projetista, não medido na geometria. Confira com o quadro de
           áreas do projeto.
       - codigo: ARQ-PAREDES
+        # com as duas faces desenhadas, o orquestrador troca a soma de linhas pelo eixo da parede
         descricao: Comprimento de paredes (linhas na camada de alvenaria)
         camadas: ["PAREDE|ALVENARIA|ARQ[-_ ]?PAR"]
         medida: comprimento
